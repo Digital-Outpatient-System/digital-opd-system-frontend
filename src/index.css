@@ -1,4 +1,9 @@
-@import "tailwindcss";
+@import './styles/login.css';
+@import './styles/reception.css';
+@import './styles/validation.css';
+
+/* Legacy starter styles are retained below only as a reference. */
+/*
 
 :root {
   --text: #6b6375;
@@ -111,3 +116,4 @@ code {
   padding: 4px 8px;
   background: var(--code-bg);
 }
+*/

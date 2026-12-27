@@ -1,42 +1,12 @@
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import { queue } from '../data/consultations'
+import {
+  addVaccinationRecord,
+  getVaccinationRecordsSnapshot,
+  subscribeVaccinationRecords,
+} from '../data/vaccinations'
 import { Icon } from './Icon'
-
-// Demo vaccination records.
-// These records are stored in React state only.
-// They are not saved to a database.
-const initialRecords = {
-  '199012345678': [
-    {
-      vaccine: 'Tetanus',
-      dose: 'Dose 1',
-      date: '12/11/2026',
-      nextDoseDate: '',
-      status: 'Administered',
-      batch: 'DEMO-TT-104',
-      notes: ''
-    },
-    {
-      vaccine: 'Tetanus',
-      dose: 'Dose 2',
-      date: '19/11/2026',
-      nextDoseDate: '',
-      status: 'Administered',
-      batch: 'DEMO-TT-108',
-      notes: ''
-    },
-    {
-      vaccine: 'ARV',
-      dose: 'Dose 1',
-      date: '20/12/2026',
-      nextDoseDate: '',
-      status: 'Administered',
-      batch: 'DEMO-ARV-021',
-      notes: ''
-    }
-  ]
-}
 
 const emptyForm = {
   vaccine: 'ARV',
@@ -44,11 +14,11 @@ const emptyForm = {
   date: '',
   nextDoseDate: '',
   batch: '',
-  notes: ''
+  notes: '',
 }
 
 function formatDate(date) {
-  if (!date) return '—'
+  if (!date) return ''
 
   const parts = date.split('-')
 
@@ -58,17 +28,23 @@ function formatDate(date) {
 }
 
 export function VaccinationOverview() {
-  const [nic, setNic] = useState('')
+  const [queueNumber, setQueueNumber] = useState('')
   const [patient, setPatient] = useState(null)
   const [error, setError] = useState('')
-  const [records, setRecords] = useState(initialRecords)
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState(emptyForm)
+
+  const records = useSyncExternalStore(
+    subscribeVaccinationRecords,
+    getVaccinationRecordsSnapshot,
+    getVaccinationRecordsSnapshot
+  )
 
   const patientRecords = useMemo(() => {
     if (!patient) return []
 
-    return records[patient.nic] || []
+    const number = String(patient.number).padStart(2, '0')
+    return records[number] || []
   }, [patient, records])
 
   const totalPatients = Object.keys(records).length
@@ -81,16 +57,16 @@ export function VaccinationOverview() {
   function searchPatient(event) {
     event.preventDefault()
 
-    const searchNIC = nic.trim()
+    const searchNumber = queueNumber.trim().padStart(2, '0')
 
-    if (!searchNIC) {
+    if (!queueNumber.trim()) {
       setPatient(null)
-      setError('Please enter a patient NIC number.')
+      setError('Please enter the daily patient queue number.')
       return
     }
 
     const foundPatient = queue.find(
-      (entry) => String(entry.nic || '').trim() === searchNIC
+      (entry) => String(entry.number).padStart(2, '0') === searchNumber
     )
 
     if (foundPatient) {
@@ -101,7 +77,7 @@ export function VaccinationOverview() {
     } else {
       setPatient(null)
       setError(
-        'No patient was found in today’s consultation list. Check the NIC and try again.'
+        "No patient was found in today's doctor queue. Check the queue number and try again."
       )
     }
   }
@@ -111,7 +87,7 @@ export function VaccinationOverview() {
 
     setForm((previous) => ({
       ...previous,
-      [name]: value
+      [name]: value,
     }))
   }
 
@@ -129,21 +105,13 @@ export function VaccinationOverview() {
       vaccine: form.vaccine,
       dose: form.dose.trim(),
       date: formatDate(form.date),
-      nextDoseDate: form.nextDoseDate
-        ? formatDate(form.nextDoseDate)
-        : '',
+      nextDoseDate: formatDate(form.nextDoseDate),
       batch: form.batch.trim() || 'Not entered',
       notes: form.notes.trim(),
-      status: 'Recorded'
+      status: 'Recorded',
     }
 
-    setRecords((previous) => ({
-      ...previous,
-      [patient.nic]: [
-        ...(previous[patient.nic] || []),
-        newRecord
-      ]
-    }))
+    addVaccinationRecord(patient.number, newRecord)
 
     setForm(emptyForm)
     setShowForm(false)
@@ -158,7 +126,6 @@ export function VaccinationOverview() {
 
   return (
     <div className="rx-content vaccine-page">
-      {/* Page heading */}
       <div className="page-title">
         <p className="vaccine-eyebrow">
           DOCTOR WORKSPACE / IMMUNIZATION
@@ -172,23 +139,19 @@ export function VaccinationOverview() {
         </p>
       </div>
 
-      {/* Demo notice */}
       <div className="vaccine-notice" role="note">
         <Icon name="info" size={18} />
 
         <span>
           <strong>Demonstration interface.</strong> Patient and vaccination
-          records are stored locally in React state and are not saved to a
-          hospital database. Confirm vaccine schedules and next-dose dates
-          against approved clinical guidance.
+          records are stored in shared frontend memory and are not saved to
+          a hospital database. Records may reset when the application is
+          refreshed. Confirm vaccine schedules and next-dose dates against
+          approved clinical guidance.
         </span>
       </div>
 
-      {/* Summary statistics */}
-      <section
-        className="vaccine-stats"
-        aria-label="Vaccination summary"
-      >
+      <section className="vaccine-stats" aria-label="Vaccination summary">
         <article className="vaccine-stat">
           <span className="vaccine-stat-icon">
             <Icon name="users" size={19} />
@@ -224,35 +187,32 @@ export function VaccinationOverview() {
         </article>
       </section>
 
-      {/* Patient search */}
       <section className="vaccine-panel">
         <div className="vaccine-section-heading">
           <div>
             <h2>Find a patient</h2>
             <p>
-              Search using the patient's NIC number to view their
+              Search using the patient's daily queue number to view their
               immunization record.
             </p>
           </div>
 
-          <span className="vaccine-step">
-            PATIENT LOOKUP
-          </span>
+          <span className="vaccine-step">PATIENT LOOKUP</span>
         </div>
 
         <form className="vaccine-search" onSubmit={searchPatient}>
-          <label className="dr-field" htmlFor="vaccine-nic">
-            National Identity Card (NIC)
+          <label className="dr-field" htmlFor="vaccine-queue-number">
+            Daily patient queue number
 
             <input
-              id="vaccine-nic"
+              id="vaccine-queue-number"
               type="text"
-              value={nic}
+              value={queueNumber}
               onChange={(event) => {
-                setNic(event.target.value)
+                setQueueNumber(event.target.value)
                 setError('')
               }}
-              placeholder="Enter patient NIC number"
+              placeholder="e.g. 07"
               autoComplete="off"
             />
           </label>
@@ -270,7 +230,6 @@ export function VaccinationOverview() {
         )}
       </section>
 
-      {/* Selected patient record */}
       {patient && (
         <section className="vaccine-panel vaccine-record-panel">
           <div className="vaccine-section-heading">
@@ -294,7 +253,6 @@ export function VaccinationOverview() {
             </button>
           </div>
 
-          {/* Patient information */}
           <div className="vaccine-patient-summary">
             <span className="vaccine-avatar">
               {String(patient.name || 'Patient')
@@ -309,18 +267,17 @@ export function VaccinationOverview() {
               <strong>{patient.name}</strong>
 
               <p>
-                Patient ID: {patient.id || 'Not assigned'}
+                Daily queue number: {patient.number}
                 <span>·</span>
-                NIC: {patient.nic}
+                Patient ID: {patient.id || 'Not assigned'}
               </p>
             </div>
 
             <span className="vaccine-patient-label">
-              Patient verified
+              Patient selected
             </span>
           </div>
 
-          {/* Add vaccination form */}
           {showForm && (
             <form className="vaccine-form" onSubmit={saveRecord}>
               <div className="vaccine-section-heading">
@@ -425,7 +382,6 @@ export function VaccinationOverview() {
             </form>
           )}
 
-          {/* Vaccination history */}
           <div className="vaccine-history-heading">
             <div>
               <h3>Vaccination history</h3>
@@ -461,11 +417,8 @@ export function VaccinationOverview() {
                       </td>
 
                       <td>{record.dose}</td>
-
                       <td>{record.date}</td>
-
                       <td>{record.nextDoseDate || 'Not specified'}</td>
-
                       <td>{record.batch || '—'}</td>
 
                       <td>
@@ -487,8 +440,8 @@ export function VaccinationOverview() {
               <strong>No vaccination records yet</strong>
 
               <p>
-                There are no demonstration records for this patient.
-                Use Record vaccination to add one.
+                There are no records for this patient. Use Record
+                vaccination to add one.
               </p>
             </div>
           )}

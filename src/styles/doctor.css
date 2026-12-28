@@ -63,15 +63,6 @@
   line-height: 18px;
 }
 
-.dr-app .sidebar-footer button {
-  font-size: 12px;
-}
-
-.dr-app .sidebar-footer button span {
-  margin: 0;
-}
-
-.dr-app .sidebar-footer button:hover,
 .dr-history button:hover {
   color: var(--blue);
 }

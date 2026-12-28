@@ -2,6 +2,24 @@
 @import './styles/reception.css';
 @import './styles/validation.css';
 
+main button.logout-button {
+  height: 38px;
+  border: 1px solid #dce3ea;
+  border-radius: 5px;
+  color: #c33;
+  background: white;
+  font: 700 13px 'DM Sans', Arial, sans-serif;
+}
+
+.ph-sidebar .logout-button {
+  margin-top: auto;
+}
+
+.sidebar-footer .logout-button {
+  width: 100%;
+  gap: 4px;
+}
+
 /* Legacy starter styles are retained below only as a reference. */
 /*
 

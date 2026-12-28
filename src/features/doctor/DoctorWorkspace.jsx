@@ -36,10 +36,7 @@ function Sidebar({ onSignOut, section, onNavigate }) {
 
       <div className="sidebar-footer">
         <p>Doctor access</p>
-        <button type="button" onClick={onSignOut} aria-label="Sign out">
-          <Icon name="signOut" />
-          <span>Sign out</span>
-        </button>
+        <button type="button" className="logout-button" onClick={onSignOut} aria-label="Logout">⇥ <span>Logout</span></button>
       </div>
     </aside>
   )
@@ -230,9 +227,9 @@ export function DoctorWorkspace({
             <strong>{doctor}</strong>
             <button
               type="button"
-              className="dr-mobile-signout"
+              className="dr-mobile-signout logout-button"
               onClick={onSignOut}
-              aria-label="Sign out"
+              aria-label="Logout"
             >
               <Icon name="signOut" />
             </button>

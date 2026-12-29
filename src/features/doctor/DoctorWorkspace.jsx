@@ -1,312 +1,208 @@
-import { useRef, useState } from 'react'
-import { doctor, queue, visitDate } from './data/consultations'
+import { useCallback, useRef, useState } from 'react'
+import { api, formatHospitalDate, getTodayHospitalIso, humanizeStatus } from '../../lib/api'
+import { useLiveSync } from '../../hooks/useLiveSync'
+import { WorkspaceShell } from '../../components/WorkspaceShell'
+import { Icon } from '../../components/Icon'
 import { Consultation } from './components/Consultation'
-import { Icon } from './components/Icon'
 import { PatientHistory } from './components/PatientHistory'
 import { VaccinationOverview } from './components/VaccinationOverview'
-import '../../styles/doctor.css'
+import { AccountPasswordCard } from '../../components/AccountPasswordCard'
 
-function Sidebar({ onSignOut, section, onNavigate }) {
-  return (
-    <aside className="rx-sidebar">
-      <a className="rx-brand" href="#top">
-        <span className="rx-mark"><Icon name="cross" size={22} /></span>
-        <span>Digital OPD</span>
-      </a>
+export function DoctorWorkspace({ user, onSignOut }) {
+  const [section, setSection] = useState('consultation')
+  const [queue, setQueue] = useState([])
+  const [medications, setMedications] = useState([])
+  const [selectedTokenId, setSelectedTokenId] = useState(null)
+  const [searchNum, setSearchNum] = useState('')
+  const [searchErr, setSearchErr] = useState('')
+  const [showHistory, setShowHistory] = useState(false)
+  const [callingNext, setCallingNext] = useState(false)
+  const cardRef = useRef(null)
 
-      <nav aria-label="Doctor navigation">
-        <p className="nav-label">Workspace</p>
-        <button
-          type="button"
-          className={`nav-item ${section === 'consultation' ? 'nav-item--active' : ''}`}
-          onClick={() => onNavigate('consultation')}
-          aria-current={section === 'consultation' ? 'page' : undefined}
-        >
-          <Icon name="stethoscope" size={18} /> Consultation
-        </button>
-        <button
-          type="button"
-          className={`nav-item ${section === 'vaccination' ? 'nav-item--active' : ''}`}
-          onClick={() => onNavigate('vaccination')}
-          aria-current={section === 'vaccination' ? 'page' : undefined}
-        >
-          <Icon name="syringe" size={18} /> Vaccination
-        </button>
-      </nav>
+  const todayLabel = formatHospitalDate(getTodayHospitalIso())
 
-      <div className="sidebar-footer">
-        <p>Doctor access</p>
-        <button type="button" className="logout-button" onClick={onSignOut} aria-label="Logout">⇥ <span>Logout</span></button>
-      </div>
-    </aside>
+  const loadData = useCallback(async () => {
+    const [qRes, mRes] = await Promise.all([
+      api.get('/queue?mine=true'),
+      api.get('/medications'),
+    ])
+    const rows = qRes.data || []
+    setQueue(rows)
+    setMedications(mRes.data || [])
+    setSelectedTokenId((prev) => {
+      if (prev && rows.some((r) => r.token_id === prev)) return prev
+      const firstOpen = rows.find((r) => !r.consultation_id && r.status !== 'CANCELLED')
+      return firstOpen?.token_id || rows[0]?.token_id || null
+    })
+  }, [])
+
+  const sync = useLiveSync(loadData, { intervalMs: 10000 })
+
+  const current = queue.find((r) => r.token_id === selectedTokenId) || null
+  const waitingRows = queue.filter(
+    (r) => !r.consultation_id && !['COMPLETED', 'CANCELLED'].includes(r.status) && r.token_id !== current?.token_id
   )
-}
 
-function PatientQueue({ patients, selected, waiting, onOpen }) {
-  const [number, setNumber] = useState(selected ?? '')
-  const [error, setError] = useState('')
-
-  function selectPatient(patient) {
-    if (!patient) return
-    setNumber(patient.number)
-    setError('')
-    onOpen(patient)
+  function openPatient(row) {
+    if (!row) return
+    setSelectedTokenId(row.token_id)
+    setShowHistory(false)
+    setSearchErr('')
+    cardRef.current?.focus({ preventScroll: true })
   }
 
-  function searchPatient(event) {
-    event.preventDefault()
-    const searchNumber = String(number).trim().padStart(2, '0')
-    const patient = patients.find(
-      (item) => String(item.number).padStart(2, '0') === searchNumber
-    )
-
-    if (patient) {
-      selectPatient(patient)
-    } else {
-      setError('Enter a valid number from today’s consultation queue.')
+  async function callNextPatient() {
+    setCallingNext(true)
+    setSearchErr('')
+    try {
+      const res = await api.post('/queue/call-next', {})
+      if (res.data?.token_id) {
+        await sync.refresh({ silent: true })
+        setSelectedTokenId(res.data.token_id)
+        setShowHistory(false)
+      } else {
+        setSearchErr(res.message || 'No waiting patients in today’s queue.')
+      }
+    } catch (err) {
+      setSearchErr(err.message)
+    } finally {
+      setCallingNext(false)
     }
   }
 
+  function findByToken(event) {
+    event.preventDefault()
+    const normalized = searchNum.trim().padStart(2, '0')
+    const match = queue.find((r) => String(r.token_number).padStart(2, '0') === normalized)
+    if (match) openPatient(match)
+    else setSearchErr('No patient with that token is in today’s queue.')
+  }
+
+  const navItems = [
+    { key: 'consultation', label: 'Consultation', icon: 'stethoscope' },
+    { key: 'vaccination', label: 'Vaccination', icon: 'syringe' },
+    { key: 'account', label: 'Account', icon: 'user' },
+  ]
+
   return (
-    <aside className="dr-panel dr-queue">
-      <form onSubmit={searchPatient}>
-        <label className="dr-field">
-          Enter Daily Patient Number
-          <input
-            type="text"
-            inputMode="numeric"
-            value={number}
-            aria-invalid={Boolean(error)}
-            aria-describedby={error ? 'patient-number-error' : undefined}
-            onChange={(event) => {
-              setNumber(event.target.value)
-              setError('')
-            }}
-          />
-        </label>
-
-        {error && <p id="patient-number-error" className="field__error" role="alert">{error}</p>}
-        <button className="dr-primary" type="submit">Open Patient</button>
-      </form>
-
-      <h2>Today’s queue</h2>
-      <p>17 October · {waiting} waiting</p>
-
-      <div className="dr-queue-heading">
-        <span>No.</span> Patient
-      </div>
-
-      {patients.length > 0 ? patients.map((patient) => {
-        const active = patient.number === selected
-        return (
-          <button
-            key={patient.number}
-            type="button"
-            className="dr-queue-row"
-            aria-pressed={active}
-            onClick={() => selectPatient(patient)}
-          >
-            <span>{patient.number}</span>
-            <span>
-              {patient.name}
-              <small className={patient.order ? 'dr-done' : ''}>
-                {patient.order
-                  ? `Complete · ${patient.status}`
-                  : active ? 'In consultation' : 'Waiting'}
-              </small>
-            </span>
-          </button>
-        )
-      }) : (
-        <p className="dr-hint">No patients are available in today’s queue.</p>
+    <WorkspaceShell
+      user={user}
+      workspaceLabel={user.room_code ? `Doctor · ${user.room_code}` : 'Doctor workspace'}
+      sectionLabel="Workspace"
+      navItems={navItems}
+      activeSection={section}
+      onSelectSection={(s) => { setSection(s); setShowHistory(false) }}
+      onSignOut={onSignOut}
+      sync={sync}
+    >
+      {sync.error && (
+        <div className="notice notice--error" role="alert">
+          <Icon name="alertTriangle" size={15} />
+          <span>{sync.error}</span>
+        </div>
       )}
 
-      <p className="dr-hint">Numbers reset daily. Search today’s number only.</p>
-    </aside>
-  )
-}
+      {section === 'vaccination' && <VaccinationOverview />}
 
-export function DoctorWorkspace({
-  onSignOut,
-  prescriptions = [],
-  consultations = {},
-  setConsultations,
-  onSend
-}) {
-  const firstQueueNumber = queue?.[0]?.number
-  const initialSelected = firstQueueNumber != null
-    ? String(firstQueueNumber).padStart(2, '0')
-    : '07'
+      {section === 'account' && (
+        <>
+          <div className="page-header">
+            <div>
+              <h2>My account</h2>
+              <p>Staff profile and password settings.</p>
+            </div>
+          </div>
+          <section className="panel">
+            <dl className="kv-grid" style={{ margin: 0 }}>
+              <div><dt>Full name</dt><dd>{user.full_name}</dd></div>
+              <div><dt>Role</dt><dd>{user.role_name}</dd></div>
+              <div><dt>Assigned room</dt><dd>{user.room_name ? `${user.room_code} · ${user.room_name}` : 'Unassigned'}</dd></div>
+            </dl>
+          </section>
+          <AccountPasswordCard />
+        </>
+      )}
 
-  const [selected, setSelected] = useState(initialSelected)
-  const [section, setSection] = useState('consultation')
-  const [showHistory, setShowHistory] = useState(false)
-  const card = useRef(null)
-
-  const patients = (queue || []).map((patient) => {
-    const patientNumber = String(patient.number).padStart(2, '0')
-    const order = (prescriptions || []).find(
-      (item) => String(item.queueNumber).padStart(2, '0') === patientNumber
-    )
-    const status = order?.status === 'Completed'
-      ? 'Dispensed'
-      : 'Waiting for Pharmacy'
-
-    return {
-      ...patient,
-      number: patientNumber,
-      order,
-      status: order ? status : 'Draft'
-    }
-  })
-
-  const current = patients.find((patient) => patient.number === selected) || patients[0] || null
-  const waitingPatients = patients.filter(
-    (patient) => !patient.order && patient.number !== current?.number
-  )
-
-  function navigateTo(nextSection) {
-    setSection(nextSection)
-    setShowHistory(false)
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
-  }
-
-  function openPatient(patient) {
-    if (!patient) return
-    setSelected(patient.number)
-    setShowHistory(false)
-
-    if (typeof window === 'undefined') return
-    window.requestAnimationFrame(() => {
-      if (!card.current) return
-      card.current.focus({ preventScroll: true })
-      if (window.matchMedia('(max-width: 820px)').matches) {
-        card.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' })
-      }
-    })
-  }
-
-  function updateConsultation(changes) {
-    if (typeof setConsultations !== 'function') return
-    setConsultations((previous = {}) => ({
-      ...previous,
-      [selected]: {
-        ...(previous[selected] || {}),
-        ...changes
-      }
-    }))
-  }
-
-  function confirmConsultation() {
-    if (!current || typeof onSend !== 'function') return
-    onSend(current)
-  }
-
-  function openNextPatient() {
-    if (waitingPatients.length > 0) openPatient(waitingPatients[0])
-  }
-
-  return (
-    <main className="reception-app dr-app" id="top">
-      <Sidebar onSignOut={onSignOut} section={section} onNavigate={navigateTo} />
-
-      <div className="rx-shell">
-        <header className="rx-header">
-          <h1>
-            <span className="header-mark"><Icon name="doctor" size={21} /></span>
-            Doctor workspace
-          </h1>
-          <div className="header-user">
-            <span><Icon name="calendar" /> Saturday, {visitDate}</span>
-            <i />
-            <b>AS</b>
-            <strong>{doctor}</strong>
-            <button
-              type="button"
-              className="dr-mobile-signout logout-button"
-              onClick={onSignOut}
-              aria-label="Logout"
-            >
-              <Icon name="signOut" />
+      {section === 'consultation' && (
+        <>
+          <div className="page-header">
+            <div>
+              <h2>Consultation</h2>
+              <p>{todayLabel} · {waitingRows.length} waiting</p>
+            </div>
+            <button type="button" className="btn btn--primary" onClick={callNextPatient} disabled={callingNext}>
+              {callingNext ? 'Calling…' : 'Call next patient'}
             </button>
           </div>
-        </header>
 
-        <nav className="dr-mobile-nav" aria-label="Doctor workspace navigation">
-          <button
-            type="button"
-            className={section === 'consultation' ? 'nav-item nav-item--active' : 'nav-item'}
-            onClick={() => navigateTo('consultation')}
-            aria-current={section === 'consultation' ? 'page' : undefined}
-          >
-            <Icon name="stethoscope" size={18} /> <span>Consultation</span>
-          </button>
-          <button
-            type="button"
-            className={section === 'vaccination' ? 'nav-item nav-item--active' : 'nav-item'}
-            onClick={() => navigateTo('vaccination')}
-            aria-current={section === 'vaccination' ? 'page' : undefined}
-          >
-            <Icon name="syringe" size={18} /> <span>Vaccination</span>
-          </button>
-        </nav>
-
-        {section === 'vaccination' ? (
-          <VaccinationOverview />
-        ) : (
-          <section className="rx-content" id="consultation">
-            <div className="page-title">
-              <h1>Consultation</h1>
-              <p>Review the patient, record clinical details and prepare a prescription.</p>
-            </div>
-
-            <div className={showHistory ? 'dr-layout dr-with-history' : 'dr-layout'}>
-              <PatientQueue
-                patients={patients}
-                selected={current?.number || selected}
-                waiting={waitingPatients.length}
-                onOpen={openPatient}
-              />
-
-              <section
-                className="dr-panel dr-card"
-                ref={card}
-                tabIndex={-1}
-                aria-label="Patient consultation"
-              >
-                {current ? (
-                  <Consultation
-                    key={current.number}
-                    patient={current}
-                    draft={consultations?.[current.number] || {}}
-                    update={updateConsultation}
-                    onConfirm={confirmConsultation}
-                    onHistory={showHistory ? null : () => setShowHistory(true)}
-                    next={waitingPatients[0] || null}
-                    onNext={openNextPatient}
+          <div className={`consult-layout${showHistory ? ' consult-layout--history' : ''}`}>
+            <aside className="panel" style={{ padding: 12 }}>
+              <form onSubmit={findByToken} style={{ display: 'grid', gap: 8 }}>
+                <label className="field">
+                  <span className="field__label">Token number</span>
+                  <input
+                    className="input input--compact tabular"
+                    type="text"
+                    placeholder="e.g. 01"
+                    value={searchNum}
+                    onChange={(e) => { setSearchNum(e.target.value); setSearchErr('') }}
                   />
-                ) : (
-                  <div className="dr-empty-state">
-                    <h2>No patient selected</h2>
-                    <p>There are currently no patients in the consultation queue.</p>
-                  </div>
-                )}
-              </section>
+                </label>
+                {searchErr && <span className="field__error" role="alert">{searchErr}</span>}
+                <button className="btn btn--sm btn--primary" type="submit">Open patient</button>
+              </form>
 
-              {showHistory && current && (
-                <PatientHistory
-                  patient={current}
-                  onClose={() => setShowHistory(false)}
+              <div className="queue-list" aria-label="Today’s consultation queue">
+                {queue.length > 0 ? queue.map((row) => (
+                  <button
+                    key={row.token_id}
+                    type="button"
+                    className={`queue-row${row.token_id === current?.token_id ? ' queue-row--active' : ''}`}
+                    aria-pressed={row.token_id === current?.token_id}
+                    onClick={() => openPatient(row)}
+                  >
+                    <span className="queue-row__num">{row.token_number}</span>
+                    <span>
+                      <span className="queue-row__name">{row.full_name}</span>
+                      <span className={`queue-row__meta${row.consultation_id ? ' queue-row__meta--done' : ''}`}>
+                        {row.consultation_id ? `Done · ${humanizeStatus(row.status)}` : humanizeStatus(row.status)}
+                        {row.priority !== 'NORMAL' ? ` · ${row.priority}` : ''}
+                      </span>
+                    </span>
+                  </button>
+                )) : (
+                  <p style={{ padding: '16px 8px', fontSize: 12, color: 'var(--text-muted)', margin: 0 }}>
+                    No patients in queue today.
+                  </p>
+                )}
+              </div>
+            </aside>
+
+            <section className="panel" ref={cardRef} tabIndex={-1} aria-label="Patient consultation">
+              {current ? (
+                <Consultation
+                  key={current.token_id}
+                  queueRow={current}
+                  medications={medications}
+                  onSubmitted={() => sync.refresh({ silent: true })}
+                  onHistory={showHistory ? null : () => setShowHistory(true)}
+                  next={waitingRows[0] || null}
+                  onNext={() => waitingRows[0] && openPatient(waitingRows[0])}
                 />
+              ) : (
+                <div className="empty-state">
+                  <strong>No patient selected</strong>
+                  Select a patient from the queue or click Call next patient.
+                </div>
               )}
-            </div>
-          </section>
-        )}
-      </div>
-    </main>
+            </section>
+
+            {showHistory && current && (
+              <PatientHistory patient={current} onClose={() => setShowHistory(false)} />
+            )}
+          </div>
+        </>
+      )}
+    </WorkspaceShell>
   )
 }

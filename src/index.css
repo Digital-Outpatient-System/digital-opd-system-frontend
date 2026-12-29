@@ -1,6 +1,7 @@
 @import './styles/login.css';
 @import './styles/reception.css';
 @import './styles/validation.css';
+@import './styles/stockcounter.css';
 
 main button.logout-button {
   height: 38px;

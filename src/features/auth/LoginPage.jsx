@@ -1,11 +1,119 @@
 ﻿import { useState } from 'react'
+import { api } from '../../lib/api'
+import { Icon } from '../../components/Icon'
 
-function EyeIcon({ hidden }) { return hidden ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M9.5 5.1A10.6 10.6 0 0 1 12 4.9c5.1 0 8.6 4.5 9.7 6.2a1.6 1.6 0 0 1 0 1.8 17 17 0 0 1-3.1 3.5M6.2 6.2A17.3 17.3 0 0 0 2.3 11a1.6 1.6 0 0 0 0 1.8c1.1 1.8 4.6 6.3 9.7 6.3 1.3 0 2.5-.3 3.5-.8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg> : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.3 12s3.5-7.1 9.7-7.1S21.7 12 21.7 12 18.2 19.1 12 19.1 2.3 12 2.3 12Z" fill="none" stroke="currentColor" strokeWidth="1.8"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" strokeWidth="1.8"/></svg> }
-function PasswordField({ value, onChange, error }) { const [visible, setVisible] = useState(false); return <div className="password-input"><input id="password" name="password" type={visible ? 'text' : 'password'} autoComplete="current-password" placeholder="Enter your password" value={value} onChange={onChange} aria-invalid={Boolean(error)} /><button className="password-input__toggle" type="button" onClick={() => setVisible(!visible)} aria-label={visible ? 'Hide password' : 'Show password'}><EyeIcon hidden={visible} /></button></div> }
-function LoginForm({ onSignIn }) {
-  const [form, setForm] = useState({ email: '', password: '' }); const [errors, setErrors] = useState({}); const [loading, setLoading] = useState(false)
-  const change = ({ target }) => { setForm({ ...form, [target.name]: target.value }); setErrors({ ...errors, [target.name]: '' }) }
-  const submit = (event) => { event.preventDefault(); const next = {}; if (!/^\S+@\S+\.\S+$/.test(form.email)) next.email = 'Enter a valid work email address.'; if (!form.password) next.password = 'Enter your password.'; setErrors(next); if (!Object.keys(next).length) { setLoading(true); window.setTimeout(() => onSignIn('reception'), 400) } }
-  return <form className="login-form" noValidate onSubmit={submit}><div className="field"><label htmlFor="email">Work email</label><input id="email" name="email" type="email" autoComplete="email" placeholder="name@clinic.com" value={form.email} onChange={change} aria-invalid={Boolean(errors.email)} />{errors.email && <span className="field__error">{errors.email}</span>}</div><div className="field"><div className="field__label-row"><label htmlFor="password">Password</label><a href="#forgot-password">Forgot password?</a></div><PasswordField value={form.password} onChange={change} error={errors.password} />{errors.password && <span className="field__error">{errors.password}</span>}</div><button className="sign-in-button" disabled={loading}>{loading ? 'Signing in…' : 'Sign in securely'}</button></form>
+export function LoginPage({ onSignIn, sessionMessage = '' }) {
+  const [form, setForm] = useState({ identifier: '', password: '' })
+  const [showPassword, setShowPassword] = useState(false)
+  const [errors, setErrors] = useState({})
+  const [serverError, setServerError] = useState(sessionMessage)
+  const [loading, setLoading] = useState(false)
+
+  const change = ({ target }) => {
+    setForm((prev) => ({ ...prev, [target.name]: target.value }))
+    setErrors((prev) => ({ ...prev, [target.name]: '' }))
+    setServerError('')
+  }
+
+  const submit = async (event) => {
+    event.preventDefault()
+    const next = {}
+    if (!form.identifier.trim()) next.identifier = 'Enter your work email or username.'
+    if (!form.password) next.password = 'Enter your password.'
+    setErrors(next)
+    if (Object.keys(next).length) return
+
+    setLoading(true)
+    setServerError('')
+    try {
+      const res = await api.post(
+        '/auth/login',
+        { email: form.identifier.trim(), password: form.password },
+        { skipAuthHandler: true }
+      )
+      onSignIn(res.data.user)
+    } catch (err) {
+      setServerError(err.message || 'Sign in failed. Verify your credentials and try again.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="auth-page" id="top">
+      <header className="auth-header">
+        <strong>Divisional Hospital, Belihuloya</strong>
+        <span>OPD Management System</span>
+      </header>
+
+      <main className="auth-main">
+        <article className="auth-card">
+          <h1>Staff sign in</h1>
+          <p className="auth-card__sub">Sign in with your assigned hospital account.</p>
+
+          {serverError && (
+            <div className="notice notice--error" role="alert">
+              <Icon name="alertTriangle" size={15} />
+              <span>{serverError}</span>
+            </div>
+          )}
+
+          <form noValidate onSubmit={submit} style={{ display: 'grid', gap: 14 }}>
+            <div className="field">
+              <label className="field__label" htmlFor="identifier">Work email or username</label>
+              <input
+                className="input"
+                id="identifier"
+                name="identifier"
+                type="text"
+                autoComplete="username"
+                placeholder="name@opd.local"
+                value={form.identifier}
+                onChange={change}
+                aria-invalid={Boolean(errors.identifier)}
+              />
+              {errors.identifier && <span className="field__error">{errors.identifier}</span>}
+            </div>
+
+            <div className="field">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                <label className="field__label" htmlFor="password">Password</label>
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Reset via DMO Admin</span>
+              </div>
+              <div className="password-wrap">
+                <input
+                  className="input"
+                  id="password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  value={form.password}
+                  onChange={change}
+                  aria-invalid={Boolean(errors.password)}
+                />
+                <button
+                  type="button"
+                  className="password-wrap__toggle"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  <Icon name={showPassword ? 'eyeOff' : 'eye'} size={16} />
+                </button>
+              </div>
+              {errors.password && <span className="field__error">{errors.password}</span>}
+            </div>
+
+            <button className="btn btn--primary" style={{ width: '100%', height: 38, marginTop: 4 }} type="submit" disabled={loading}>
+              {loading ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
+
+          <div className="auth-card__footer">
+            Authorized hospital staff only. Access and clinical actions are recorded in the system audit log.
+          </div>
+        </article>
+      </main>
+    </div>
+  )
 }
-export function LoginPage({ onSignIn }) { return <main className="login-page" id="top"><header className="app-header"><a className="brand" href="#top"><span className="brand__mark">+</span><span>Digital OPD</span></a><p className="app-header__context">Outpatient Management System</p></header><section className="login-page__content"><div className="login-intro"><p className="eyebrow">Clinic staff portal</p><h1>Welcome back</h1><p>Sign in to manage appointments, patient records, and your clinic’s daily workflow.</p></div><article className="login-card"><div className="login-card__mobile-heading"><p className="eyebrow">Clinic staff portal</p><h1>Welcome back</h1></div><LoginForm onSignIn={onSignIn} /><div className="temporary-access"><p>Temporary dashboard access</p><div><button type="button" onClick={() => onSignIn('reception')}>Reception</button><button type="button" onClick={() => onSignIn('pharmacist')}>Pharmacist</button><button type="button" onClick={() => onSignIn('doctor')}>Doctor</button></div></div><div className="login-card__notice"><span className="shield">✓</span><p>Your access is assigned by your administrator. Need an account? <a href="#contact">Contact your clinic administrator</a>.</p></div></article><p className="secure-caption">Digital OPD · Secure staff access</p></section></main> }
